@@ -22,6 +22,19 @@ package ISRDroneBehaviors {
     public import ISRDronePhysical::*;
     public import ISRDroneInterfaces::*;
 
+    item def clearanceReceived;
+    item def altitudeReached;
+    item def waypointReached;
+    item def missionComplete;
+    item def repositionRequired;
+    item def baseApproach;
+    item def touchdown;
+    item def criticalFailure;
+    item def dataLinkLost;
+    item def dataLinkRestored;
+    item def goAround;
+    item def lowBatteryWarning;
+
     /* ══════════════════════════════════════════════════════════════
      *  A. STATE MACHINE — Flight Mode Controller
      * ══════════════════════════════════════════════════════════════ */
@@ -38,8 +51,8 @@ package ISRDroneBehaviors {
         }
         transition PreFlight_to_TakeOff
             first PreFlight
-            then TakeOff
-            trigger clearanceReceived;
+            accept clearanceReceived : clearanceReceived
+            then TakeOff;
 
         state TakeOff {
             doc /* Autonomous or supervised takeoff and climb
@@ -49,8 +62,8 @@ package ISRDroneBehaviors {
         }
         transition TakeOff_to_Ingress
             first TakeOff
-            then Ingress
-            trigger altitudeReached;
+            accept altitudeReached : altitudeReached
+            then Ingress;
 
         state Ingress {
             doc /* Transit to area of operations at mission
@@ -60,8 +73,8 @@ package ISRDroneBehaviors {
         }
         transition Ingress_to_Loiter
             first Ingress
-            then Loiter
-            trigger waypointReached;
+            accept waypointReached : waypointReached
+            then Loiter;
 
         state Loiter {
             doc /* On-station ISR collection orbit. Sensors active,
@@ -71,13 +84,13 @@ package ISRDroneBehaviors {
         }
         transition Loiter_to_Egress
             first Loiter
-            then Egress
-            trigger missionComplete;
+            accept missionComplete : missionComplete
+            then Egress;
 
         transition Loiter_to_Ingress
             first Loiter
-            then Ingress
-            trigger repositionRequired;
+            accept repositionRequired : repositionRequired
+            then Ingress;
 
         state Egress {
             doc /* Transit back to recovery base. Sensors stowed. */
@@ -86,8 +99,8 @@ package ISRDroneBehaviors {
         }
         transition Egress_to_Landing
             first Egress
-            then Landing
-            trigger baseApproach;
+            accept baseApproach : baseApproach
+            then Landing;
 
         state Landing {
             doc /* Approach and touchdown — autoland or supervised. */
@@ -96,8 +109,8 @@ package ISRDroneBehaviors {
         }
         transition Landing_to_PostFlight
             first Landing
-            then PostFlight
-            trigger touchdown;
+            accept touchdown : touchdown
+            then PostFlight;
 
         state PostFlight {
             doc /* Power down, data download, maintenance logging. */
@@ -116,33 +129,40 @@ package ISRDroneBehaviors {
 
         // Abort transitions from every operational state
         transition TakeOff_abort
-            first TakeOff then EmergencyRTB
-            trigger criticalFailure;
+            first TakeOff 
+            accept criticalFailure : criticalFailure
+            then EmergencyRTB;
 
         transition Ingress_abort
-            first Ingress then EmergencyRTB
-            trigger dataLinkLost;
+            first Ingress 
+            accept dataLinkLost : dataLinkLost
+            then EmergencyRTB;
 
         transition Loiter_abort
-            first Loiter then EmergencyRTB
-            trigger dataLinkLost;
+            first Loiter 
+            accept dataLinkLost : dataLinkLost
+            then EmergencyRTB;
 
         transition Loiter_lowBattery
-            first Loiter then EmergencyRTB
-            trigger lowBatteryWarning;
+            first Loiter 
+            accept lowBatteryWarning : lowBatteryWarning
+            then EmergencyRTB;
 
         transition Egress_abort
-            first Egress then EmergencyRTB
-            trigger criticalFailure;
+            first Egress 
+            accept criticalFailure : criticalFailure
+            then EmergencyRTB;
 
         transition Landing_abort
-            first Landing then EmergencyRTB
-            trigger goAround;
+            first Landing 
+            accept goAround : goAround
+            then EmergencyRTB;
 
         // Recovery: link restored → resume landing
         transition EmergencyRTB_to_Landing
-            first EmergencyRTB then Landing
-            trigger dataLinkRestored;
+            first EmergencyRTB 
+            accept dataLinkRestored : dataLinkRestored
+            then Landing;
     }
 
     /* ── Trigger actions (features — triggers require features) ── */
@@ -201,6 +221,8 @@ package ISRDroneBehaviors {
         action broadcastEmergencyTelemetry;
     }
 
+    action def EngageCruiseAutopilot;
+
     /* ══════════════════════════════════════════════════════════════
      *  B. ACTION FLOW — ISR Mission Sequence (fork/join)
      * ══════════════════════════════════════════════════════════════ */
@@ -208,16 +230,16 @@ package ISRDroneBehaviors {
     action def ISRMissionSequence {
 
         action preMissionBriefing : PreMissionBriefing;
-        flow preMissionBriefing then uploadFlightPlan;
+        succession first preMissionBriefing then uploadFlightPlan;
 
         action uploadFlightPlan : UploadFlightPlan;
-        flow uploadFlightPlan then executeSystemChecks;
+        succession first uploadFlightPlan then executeSystemChecks;
 
         action executeSystemChecks : ExecuteSystemChecks;
-        flow executeSystemChecks then takeoff;
+        succession first executeSystemChecks then takeoff;
 
         action takeoff : ExecuteTakeoff;
-        flow takeoff then forkNode;
+        succession first takeoff then forkNode;
 
         // Fork: navigate and activate payload concurrently
         fork forkNode;
@@ -227,18 +249,18 @@ package ISRDroneBehaviors {
 
         // Join: both must complete before surveillance
         join joinNode;
-        flow navigateToAO then joinNode;
-        flow activatePayload then joinNode;
-        flow joinNode then conductSurveillance;
+        succession first navigateToAO then joinNode;
+        succession first activatePayload then joinNode;
+        succession first joinNode then conductSurveillance;
 
         action conductSurveillance : ConductSurveillance;
-        flow conductSurveillance then exfilData;
+        succession first conductSurveillance then exfilData;
 
         action exfilData : ExfiltrateCollectedData;
-        flow exfilData then rtb;
+        succession first exfilData then rtb;
 
         action rtb : ReturnToBase;
-        flow rtb then postMissionDebrief;
+        succession first rtb then postMissionDebrief;
 
         action postMissionDebrief : PostMissionDebrief;
     }
@@ -308,7 +330,7 @@ package ISRDroneBehaviors {
         actor mission : MissionPlanner;
 
         include use case loadFlightPlan : LoadFlightPlan;
-        extend use case dynamicReroute : DynamicReroute;
+        include use case dynamicReroute : DynamicReroute;
     }
 
     use case def PerformEmergencyRTB {
@@ -318,7 +340,7 @@ package ISRDroneBehaviors {
 
         include use case detectLinkLoss : DetectLinkLoss;
         include use case activateContingencyRoute : ActivateContingencyRoute;
-        extend use case operatorOverride : OperatorOverride;
+        include use case operatorOverride : OperatorOverride;
     }
 
     /* Top-level use case aggregation */
@@ -342,13 +364,13 @@ package ISRDroneBehaviors {
     action def TargetDetectionAndHandoff {
 
         action detectTarget : DetectTarget;
-        flow detectTarget then classifyTarget;
+        succession first detectTarget then classifyTarget;
 
         action classifyTarget : ClassifyTarget;
-        flow classifyTarget then trackAndReport;
+        succession first classifyTarget then trackAndReport;
 
         action trackAndReport : TrackAndReport;
-        flow trackAndReport then handoffToAnalyst;
+        succession first trackAndReport then handoffToAnalyst;
 
         action handoffToAnalyst : HandoffToAnalyst;
     }
